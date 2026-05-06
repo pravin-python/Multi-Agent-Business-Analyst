@@ -1,8 +1,9 @@
 import os
+from typing import List
 from dotenv import load_dotenv
 from langchain_chroma import Chroma
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_core.documents import Document
+from google import genai
 
 load_dotenv()
 
@@ -10,6 +11,25 @@ load_dotenv()
 if not os.getenv("GOOGLE_API_KEY"):
     print("WARNING: GOOGLE_API_KEY not found in environment. Please set it.")
     exit(1)
+
+class CustomGeminiEmbeddings:
+    def __init__(self, model_name="gemini-embedding-2-preview"):
+        self.client = genai.Client(api_key=os.getenv("GOOGLE_API_KEY"))
+        self.model_name = model_name
+
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        embeddings = []
+        for text in texts:
+            response = self.client.models.embed_content(
+                model=self.model_name,
+                contents=text
+            )
+            embeddings.append(response.embeddings[0].values)
+        return embeddings
+
+    def embed_query(self, text: str) -> List[float]:
+        return self.embed_documents([text])[0]
+
 
 # Sample Company Knowledge
 COMPANY_KNOWLEDGE = [
@@ -41,7 +61,7 @@ COMPANY_KNOWLEDGE = [
 
 def seed_database():
     print("Initializing embedding model...")
-    embeddings = GoogleGenerativeAIEmbeddings(model="models/embedding-001")
+    embeddings = CustomGeminiEmbeddings(model_name="gemini-embedding-2-preview")
     
     db_dir = os.path.join(os.path.dirname(__file__), "chroma_db")
     print(f"Creating vector database at {db_dir}...")
