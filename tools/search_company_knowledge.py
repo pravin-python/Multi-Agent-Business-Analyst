@@ -3,7 +3,7 @@ import json
 from pydantic import BaseModel, Field
 from langchain_core.tools import tool
 from langchain_chroma import Chroma
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from ._embeddings import get_embeddings
 
 class SearchCompanyKnowledgeInput(BaseModel):
     """Input for searching company knowledge."""
@@ -17,7 +17,7 @@ def search_company_knowledge(query: str) -> str:
     Use this to ensure your recommendations align with company capabilities.
     """
     try:
-        embeddings = GoogleGenerativeAIEmbeddings(model="models/embedding-001")
+        embeddings = get_embeddings()
         db_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "chroma_db")
         
         if not os.path.exists(db_dir):

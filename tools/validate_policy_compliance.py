@@ -36,12 +36,12 @@ def _query_chroma(check_types: list[str]) -> dict[str, list[dict]]:
     results: dict[str, list[dict]] = {}
     try:
         from langchain_chroma import Chroma
-        from langchain_google_genai import GoogleGenerativeAIEmbeddings
+        from tools._embeddings import get_embeddings
 
         if not os.path.exists(_DB_DIR):
             return {}
 
-        embeddings = GoogleGenerativeAIEmbeddings(model="models/embedding-001")
+        embeddings = get_embeddings()
         vector_store = Chroma(
             collection_name="company_knowledge",
             embedding_function=embeddings,
