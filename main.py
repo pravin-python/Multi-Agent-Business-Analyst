@@ -174,31 +174,58 @@ def load_requirement_from_file(path: Path) -> str:
 def print_streamed_output(stream: Iterator, tracker: PipelineProgressTracker) -> None:
     """Pretty-print streamed agent events and update the progress tracker."""
     output_lines: list[str] = []
+    processed_ids = set()
 
     with Live(tracker.build_table(), console=console, refresh_per_second=4) as live:
         for chunk in stream:
-            content: str = ""
-
+            messages = []
             if isinstance(chunk, dict):
                 for key, value in chunk.items():
                     if key == "messages" and isinstance(value, list):
-                        for msg in value:
-                            if isinstance(msg, AIMessage) and msg.content:
-                                content = str(msg.content)
-            elif hasattr(chunk, "content"):
-                content = str(chunk.content)
+                        messages = value
+            elif hasattr(chunk, "messages"):
+                messages = chunk.messages
 
-            if content:
-                # Update tracker based on which agents are mentioned
-                for keyword, agent_name in _AGENT_KEYWORDS.items():
-                    if keyword in content.lower():
-                        if "complet" in content.lower() or "done" in content.lower() or "saved" in content.lower():
+            for msg in messages:
+                if msg.id in processed_ids:
+                    continue
+                processed_ids.add(msg.id)
+
+                content = ""
+                if msg.content:
+                    content = str(msg.content)
+                    
+                if content:
+                    for keyword, agent_name in _AGENT_KEYWORDS.items():
+                        if keyword in content.lower():
+                            if "complet" in content.lower() or "done" in content.lower() or "saved" in content.lower() or "finish" in content.lower():
+                                tracker.set(agent_name, "completed")
+                            elif "starting" in content.lower() or "calling" in content.lower() or "running" in content.lower():
+                                tracker.set(agent_name, "running")
+                    output_lines.append(content)
+
+                # Track Tool Calls (Agent Starting)
+                if getattr(msg, "tool_calls", None):
+                    for tc in msg.tool_calls:
+                        if tc.get("name") == "task":
+                            agent = tc.get("args", {}).get("agent_name", "")
+                            for keyword, agent_name in _AGENT_KEYWORDS.items():
+                                if keyword in agent.lower():
+                                    tracker.set(agent_name, "running")
+                                    output_lines.append(f"▶️ [System] Delegating task to: {agent_name}...")
+
+                # Track Tool Messages (Agent Completed)
+                if msg.__class__.__name__ == "ToolMessage" and getattr(msg, "name", "") == "task":
+                    tc_content = str(msg.content).lower()
+                    # We might not know exactly which agent this tool message belongs to easily from the content,
+                    # but if the agent name is in the result, we can mark it completed.
+                    # Alternatively, if we just assume any tool message ending means progress.
+                    for keyword, agent_name in _AGENT_KEYWORDS.items():
+                        if keyword in tc_content:
                             tracker.set(agent_name, "completed")
-                        elif "starting" in content.lower() or "calling" in content.lower() or "running" in content.lower():
-                            tracker.set(agent_name, "running")
+                            output_lines.append(f"✅ [System] Received output from: {agent_name}.")
 
-                output_lines.append(content)
-                live.update(tracker.build_table())
+            live.update(tracker.build_table())
 
     # Print collected output after live display ends
     console.print("\n[bold cyan]── Agent Output ──────────────────────[/bold cyan]\n")
@@ -273,6 +300,7 @@ def run(
             "input": {"messages": [initial_message]},
             "stream_mode": "values",
             "config": {
+                "configurable": {"thread_id": run_id},
                 "recursion_limit": 150,
                 "callbacks": [TokenTrackingCallbackHandler("MABA_Executor")]
             },
