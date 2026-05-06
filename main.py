@@ -71,9 +71,11 @@ _AGENT_KEYWORDS: dict[str, str] = {
     "stakeholder_agent":          "stakeholder_agent",
     "test_plan_agent":            "test_plan_agent",
     "qa_review_agent":            "qa_review_agent",
+    "validator_agent":            "validator_agent",
     # ── Substring fallbacks (robustness if LLM abbreviates) ──────────────────
     "requirement_analyzer":       "requirement_analyzer_agent",
     "task_decomposer":            "task_decomposer_agent",
+    "validator":                  "validator_agent",
 }
 
 

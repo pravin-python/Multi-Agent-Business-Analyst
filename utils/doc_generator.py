@@ -38,6 +38,7 @@ SECTION_ORDER: list[tuple[str, str]] = [
     ("stakeholder_agent",          "12. Stakeholder Analysis & RACI"),
     ("test_plan_agent",            "13. Test Plan"),
     ("qa_review_agent",            "14. QA Review & Final Gate"),
+    ("validator_agent",            "15. Validation Report"),
 ]
 
 

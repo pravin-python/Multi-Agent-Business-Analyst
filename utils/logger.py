@@ -82,6 +82,7 @@ AGENT_ORDER = [
     "stakeholder_agent",
     "test_plan_agent",
     "qa_review_agent",
+    "validator_agent",
 ]
 
 AGENT_LABELS = {
@@ -99,6 +100,7 @@ AGENT_LABELS = {
     "stakeholder_agent":          "Stakeholder & RACI",
     "test_plan_agent":            "Test Plan",
     "qa_review_agent":            "QA Review (Final Gate)",
+    "validator_agent":            "Validator (SOP + Policy)",
 }
 
 

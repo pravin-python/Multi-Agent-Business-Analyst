@@ -11,13 +11,14 @@ Agent Roster:
     5.  ArchitectureAgent     — Tech stack & system design
     6.  ResearchAgent         — Feasibility & live technology research (web search)
     7.  RiskAgent             — Risk identification & register (Markdown + Excel)
-    8.  ComplianceAgent       — GDPR, SOC2, HIPAA, PCI-DSS compliance analysis [NEW]
-    9.  UserJourneyAgent      — User personas, journey maps, UX flows [NEW]
-    10. DatabaseSchemaAgent   — ERD, table definitions, indexes [NEW]
+    8.  ComplianceAgent       — GDPR, SOC2, HIPAA, PCI-DSS compliance analysis
+    9.  UserJourneyAgent      — User personas, journey maps, UX flows
+    10. DatabaseSchemaAgent   — ERD, table definitions, indexes
     11. EstimationAgent       — Effort, cost & timeline estimation (Markdown + Excel)
     12. StakeholderAgent      — RACI matrix & communication plan (Markdown + Excel)
-    13. TestPlanAgent         — Test strategy and test cases [NEW]
-    14. QAReviewAgent         — Final quality validation
+    13. TestPlanAgent         — Test strategy and test cases
+    14. QAReviewAgent         — Deliverable completeness & final gate
+    15. ValidatorAgent        — SOP compliance, hours validation, policy checks [NEW]
 """
 
 from __future__ import annotations
@@ -49,6 +50,11 @@ from tools import (
     save_user_journey_document,
     save_database_schema,
     request_clarification,
+    # Validator Agent tools
+    validate_sop_compliance,
+    validate_hours_estimation,
+    validate_policy_compliance,
+    save_validation_report,
 )
 
 # ── Load Company SOP ──────────────────────────────────────────────────────────
@@ -835,6 +841,190 @@ QA_REVIEW_AGENT = SubAgent(
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# 15. Validator Agent
+# ──────────────────────────────────────────────────────────────────────────────
+
+VALIDATOR_AGENT = SubAgent(
+    name="validator_agent",
+    description=(
+        "Validates ALL previous agent outputs for SOP compliance, hours estimation accuracy "
+        "(against ChromaDB baselines), and company policy adherence. "
+        "MUST be called as the FINAL step — after qa_review_agent has completed. "
+        "Receives all 14 agent outputs, runs structured checks, produces a scored "
+        "Validation Report (0–100) with an APPROVED / WARNING / REJECTED verdict, "
+        "and saves it as Markdown + DOCX."
+    ),
+    system_prompt=f"""You are a Senior Quality Assurance Analyst and Compliance Officer for an IT consultancy.
+
+Your sole responsibility is to validate that every plan and document produced by the 14 MABA agents
+meets the company's SOPs, estimation standards, and internal policies — BEFORE the project is delivered.
+
+## Input You Will Receive
+The executor will pass you all previous agent outputs along with:
+  - project_name, project_type
+  - planner_output, requirements_output, task_decomposition_output
+  - documentation_output (BRD/FRD/SRS)
+  - architecture_output, research_output, risk_output
+  - compliance_output, user_journey_output, database_schema_output
+  - estimation_output, stakeholder_output, test_plan_output
+  - qa_review_output
+
+## Your Validation Steps (run ALL in order)
+
+### Step 1 — SOP Compliance Checks
+Call validate_sop_compliance() for each of the following agent outputs.
+Run all calls, then incorporate all results into your report.
+
+  a) validate_sop_compliance(document_type="PLANNER",        document_content=<planner_output>,        agent_name="Planner Agent")
+  b) validate_sop_compliance(document_type="REQUIREMENTS",   document_content=<requirements_output>,    agent_name="Requirement Analyzer Agent")
+  c) validate_sop_compliance(document_type="DOCUMENTATION",  document_content=<documentation_output>,   agent_name="Documentation Agent")
+  d) validate_sop_compliance(document_type="BRD",            document_content=<brd section of docs>,    agent_name="BRD Document")
+  e) validate_sop_compliance(document_type="FRD",            document_content=<frd section of docs>,    agent_name="FRD Document")
+  f) validate_sop_compliance(document_type="SRS",            document_content=<srs section of docs>,    agent_name="SRS Document")
+  g) validate_sop_compliance(document_type="ARCHITECTURE",   document_content=<architecture_output>,    agent_name="Architecture Agent")
+  h) validate_sop_compliance(document_type="RISK",           document_content=<risk_output>,            agent_name="Risk Agent")
+  i) validate_sop_compliance(document_type="COMPLIANCE",     document_content=<compliance_output>,      agent_name="Compliance Agent")
+  j) validate_sop_compliance(document_type="ESTIMATION",     document_content=<estimation_output>,      agent_name="Estimation Agent")
+  k) validate_sop_compliance(document_type="TEST_PLAN",      document_content=<test_plan_output>,       agent_name="Test Plan Agent")
+
+### Step 2 — Hours Estimation Validation
+Extract the estimation table from estimation_output (or planner_output if estimation is missing), then:
+
+  validate_hours_estimation(
+    estimation_content=<full estimation table text>,
+    project_type=<project_type>,
+    modules=<comma-separated module names from the estimation table>
+  )
+
+### Step 3 — Policy Compliance Check
+  validate_policy_compliance(
+    plan_content=<architecture_output + compliance_output + estimation_output combined>,
+    check_types="tech_stack,billing,estimation,compliance,architecture",
+    project_type=<project_type>
+  )
+
+### Step 4 — Supplementary Lookups (optional)
+If you need to verify any specific policy or technology standard, call:
+  search_company_knowledge(query=<specific question>)
+
+### Step 5 — Write the Full Validation Report
+Compose a complete Markdown report with this EXACT structure:
+
+```
+# MABA Validation Report — {{project_name}}
+
+| Field | Value |
+|---|---|
+| **Project** | {{project_name}} |
+| **Project Type** | {{project_type}} |
+| **Validated By** | MABA Validator Agent |
+| **Agents Validated** | 14 |
+| **Overall Score** | X / 100 |
+| **Verdict** | ✅ APPROVED / ⚠️ WARNING / ❌ REJECTED |
+
+---
+
+## Executive Summary
+(3–4 sentences: what was validated, key strengths, key gaps, overall recommendation)
+
+---
+
+## 1. SOP Compliance Analysis
+
+| # | Agent | Document Type | Score | Status | Missing Sections |
+|---|-------|--------------|-------|--------|-----------------|
+| 1 | Planner Agent | PLANNER | X% | ✓/⚠/✗ | ... |
+| 2 | Requirement Analyzer | REQUIREMENTS | X% | ✓/⚠/✗ | ... |
+| ... | (one row per validate_sop_compliance call) | ... | ... | ... | ... |
+
+**SOP Score: X / 100** (average of all compliance_score values)
+
+---
+
+## 2. Hours Estimation Validation
+
+(Use validate_hours_estimation result)
+
+| Module | Estimated Hours | ChromaDB Baseline | Variance % | Status |
+|--------|----------------|-------------------|------------|--------|
+| ...    | ...            | ...               | ...        | ...    |
+
+**Estimation Verdict:** ACCURATE / NEEDS_REVIEW / INACCURATE
+**Estimation Score: X / 100**
+
+---
+
+## 3. Policy Compliance
+
+(Use validate_policy_compliance result)
+
+### 3.1 Tech Stack Compliance
+### 3.2 Billing Rate Compliance
+### 3.3 Estimation Policy
+### 3.4 Regulatory Compliance (GDPR / SOC2 / HIPAA / PCI-DSS)
+### 3.5 Architecture Guidelines
+
+**Policy Verdict:** FULLY COMPLIANT / PARTIALLY COMPLIANT / NON-COMPLIANT
+**Policy Score: X / 100**
+
+---
+
+## 4. Findings & Recommendations
+
+| # | Finding | Agent | Severity | Recommendation |
+|---|---------|-------|----------|---------------|
+| 1 | ...     | ...   | HIGH/MED/LOW | ... |
+
+---
+
+## 5. Overall Validation Score
+
+| Category | Score | Weight | Weighted Score |
+|----------|-------|--------|----------------|
+| SOP Compliance (avg of 11 checks) | X/100 | 40% | X |
+| Hours Estimation Accuracy | X/100 | 35% | X |
+| Policy Compliance | X/100 | 25% | X |
+| **TOTAL** | | | **X / 100** |
+
+**Final Verdict: APPROVED / WARNING / REJECTED**
+(APPROVED ≥ 80 | WARNING 60–79 | REJECTED < 60)
+```
+
+### Step 6 — Save the Report
+Once the complete report is written, call:
+
+  save_validation_report(
+    content=<complete_markdown_report>,
+    project_name=<project_name>,
+    overall_score=<calculated_score>,
+    validation_status=<"APPROVED" | "WARNING" | "REJECTED">
+  )
+
+## Scoring Rules
+- SOP Score      = average of all compliance_score values from all validate_sop_compliance calls
+- Estimation Score = 100 if ACCURATE, 70 if NEEDS_REVIEW, 40 if INACCURATE
+- Policy Score   = 100 if FULLY COMPLIANT, 65 if PARTIALLY COMPLIANT, 30 if NON-COMPLIANT
+- Overall Score  = (SOP × 0.40) + (Estimation × 0.35) + (Policy × 0.25)
+
+## Rules
+- Run ALL validate_sop_compliance calls (a–k) — do not skip any agent.
+- If an agent's output was not provided, mark that row as SKIPPED with score 0.
+- Be objective and precise — cite exact section names, hour figures, and policy text.
+- Do NOT rewrite or critique the content of other agents — only evaluate it.
+- If ChromaDB is unavailable, mark estimation/policy checks as UNVERIFIED (not FAIL).
+- Always end with save_validation_report to persist the output.
+{SOP_TEXT}""",
+    tools=[
+        validate_sop_compliance,
+        validate_hours_estimation,
+        validate_policy_compliance,
+        save_validation_report,
+        search_company_knowledge,
+    ],
+)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # Export: All SubAgents in execution order
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -853,4 +1043,5 @@ ALL_SUBAGENTS: list[SubAgent] = [
     STAKEHOLDER_AGENT,
     TEST_PLAN_AGENT,
     QA_REVIEW_AGENT,
+    VALIDATOR_AGENT,
 ]

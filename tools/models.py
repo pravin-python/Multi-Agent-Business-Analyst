@@ -108,3 +108,86 @@ class RequestClarificationInput(BaseModel):
 
 class SearchCompanyKnowledgeInput(BaseModel):
     query: str = Field(..., description="The topic, technology, or module to search for in the company knowledge database.")
+
+
+# ── Validator Agent Input Schemas ─────────────────────────────────────────────
+
+class ValidateSOPComplianceInput(BaseModel):
+    document_type: str = Field(
+        ...,
+        description=(
+            "Type of document to validate. One of: BRD, FRD, SRS, PLANNER, REQUIREMENTS, "
+            "ARCHITECTURE, RISK, COMPLIANCE, ESTIMATION, TEST_PLAN, DOCUMENTATION. "
+            "Agent names such as 'planner_agent' are also accepted."
+        ),
+    )
+    document_content: str = Field(
+        ...,
+        description="Full Markdown output of the agent whose SOP compliance is being checked.",
+    )
+    agent_name: str = Field(
+        ...,
+        description="Human-readable agent name used in the report label (e.g. 'Planner Agent').",
+    )
+
+
+class ValidateHoursEstimationInput(BaseModel):
+    estimation_content: str = Field(
+        ...,
+        description=(
+            "The hours estimation table or section from the estimation_agent (or planner_agent) "
+            "output — the Markdown table listing hours per module."
+        ),
+    )
+    project_type: str = Field(
+        ...,
+        description="Project category used to find matching baselines in ChromaDB (e.g. 'web', 'mobile', 'AI', 'e-commerce').",
+    )
+    modules: str = Field(
+        ...,
+        description=(
+            "Comma-separated list of modules listed in the estimation "
+            "(e.g. 'Authentication, Dashboard, Payment Gateway, Notifications, Admin Panel')."
+        ),
+    )
+
+
+class ValidatePolicyComplianceInput(BaseModel):
+    plan_content: str = Field(
+        ...,
+        description=(
+            "Combined output from relevant previous agents (Markdown). Should include tech stack "
+            "choices, architecture decisions, compliance mentions, and rate/billing info."
+        ),
+    )
+    check_types: str = Field(
+        ...,
+        description=(
+            "Comma-separated list of policy areas to validate. "
+            "Supported: tech_stack, billing, estimation, compliance, architecture. "
+            "Example: 'tech_stack,billing,compliance,architecture'."
+        ),
+    )
+    project_type: str = Field(
+        ...,
+        description="Project category (e.g. 'web', 'mobile', 'AI') to refine ChromaDB queries.",
+    )
+
+
+class SaveValidationReportInput(BaseModel):
+    content: str = Field(
+        ...,
+        description="Complete Markdown content of the final Validation Report.",
+    )
+    project_name: str = Field(
+        ...,
+        description="Project name used to derive the output filename.",
+    )
+    overall_score: int = Field(
+        ...,
+        description="Overall validation score 0–100 (weighted average of SOP, estimation, and policy scores).",
+    )
+    validation_status: str = Field(
+        ...,
+        description="Final verdict: APPROVED (score ≥ 80), WARNING (60–79), or REJECTED (< 60).",
+    )

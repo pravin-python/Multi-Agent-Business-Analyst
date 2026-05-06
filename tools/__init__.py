@@ -21,6 +21,11 @@ from .save_compliance_report import save_compliance_report
 from .save_user_journey_document import save_user_journey_document
 from .save_database_schema import save_database_schema
 from .request_clarification import request_clarification
+# Validator Agent tools
+from .validate_sop_compliance import validate_sop_compliance
+from .validate_hours_estimation import validate_hours_estimation
+from .validate_policy_compliance import validate_policy_compliance
+from .save_validation_report import save_validation_report
 from .registry import TOOL_REGISTRY
 
 __all__ = [
@@ -48,4 +53,9 @@ __all__ = [
     "save_user_journey_document",
     "save_database_schema",
     "request_clarification",
+    # Validator Agent tools
+    "validate_sop_compliance",
+    "validate_hours_estimation",
+    "validate_policy_compliance",
+    "save_validation_report",
 ]

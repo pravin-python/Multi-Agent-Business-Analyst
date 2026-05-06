@@ -3,7 +3,7 @@ graph/workflow.py
 -----------------
 Core MABA System workflow built with deepagents.create_deep_agent.
 
-Architecture (14 specialist agents):
+Architecture (15 specialist agents):
     ┌─────────────────────────────────────────────────────────────────────┐
     │                   Executor Agent (Main)                              │
     │           Model: Gemini 2.0 Flash (configurable via .env)           │
@@ -20,7 +20,8 @@ Architecture (14 specialist agents):
     │  Step 5:  estimation_agent                                           │
     │  Step 6:  stakeholder_agent                                          │
     │  Step 7:  test_plan_agent                                            │
-    │  Step 8:  qa_review_agent  (final gate)                             │
+    │  Step 8:  qa_review_agent  (deliverable gate)                       │
+    │  Step 9:  validator_agent  (SOP + estimation + policy gate) [NEW]   │
     └─────────────────────────────────────────────────────────────────────┘
 
 Enhancements:
@@ -98,17 +99,33 @@ This agent also generates the Excel RACI workbook.
 ### Step 7 — Test Planning
 Call `task("test_plan_agent", ...)` with ALL functional requirements and architecture outputs.
 
-### Step 8 — QA Review (ALWAYS LAST)
+### Step 8 — QA Review
 Call `task("qa_review_agent", ...)` with ALL previous outputs.
-This is the final gate that validates everything and saves the master report.
+Checks deliverable completeness, consistency, and traceability.
+
+### Step 9 — Validation Gate (ALWAYS LAST — never skip)
+Call `task("validator_agent", ...)` with ALL previous agent outputs.
+Pass everything in the task description:
+  - project_name, project_type
+  - planner_output, requirements_output, task_decomposition_output
+  - documentation_output, architecture_output, research_output
+  - risk_output, compliance_output, user_journey_output, database_schema_output
+  - estimation_output, stakeholder_output, test_plan_output, qa_review_output
+
+The validator_agent will:
+  ✓ Check SOP compliance for all 11 major agent outputs
+  ✓ Validate hours estimation against ChromaDB baselines
+  ✓ Verify tech stack, billing, and policy compliance
+  ✓ Produce a scored Validation Report (0–100) saved as DOCX + Markdown
 
 ## Rules:
-- NEVER skip steps. Always follow the sequence above.
+- NEVER skip steps. Steps 1 → 9 must ALL run.
 - Pass rich context to each agent — include all relevant outputs from previous steps.
 - If an agent reports a [BLOCKER], call request_clarification before continuing.
-- After Step 8, present a clean summary to the user with:
+- After Step 9, present a clean summary to the user with:
   * Project name and run ID
-  * QA score (X/100) and status (APPROVED / NEEDS_REVISION)
+  * QA score (from qa_review_agent) and status (APPROVED / NEEDS_REVISION)
+  * Validation score (from validator_agent) and verdict (APPROVED / WARNING / REJECTED)
   * Complete list of generated deliverables with their file paths
   * Any open questions requiring client response
 - Always be professional and structured in your responses.
