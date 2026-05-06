@@ -1,8 +1,29 @@
+# ── Core LLM & Agent Framework ───────────────────────────────────────────────
 langchain-core
 langchain-google-genai
+langchain-community
 langchain-chroma
-chromadb
 langgraph
-pydantic
+deepagents
+
+# ── Vector Database ───────────────────────────────────────────────────────────
+chromadb
+
+# ── Pydantic & Configuration ──────────────────────────────────────────────────
+pydantic>=2.0
 python-dotenv
+
+# ── Terminal UI ───────────────────────────────────────────────────────────────
 rich
+
+# ── Document Generation ───────────────────────────────────────────────────────
+python-docx       # DOCX output for BRD, FRD, SRS, etc.
+openpyxl          # Excel output for risk register, RACI, estimation
+
+# ── Web Search (Research Agent) ───────────────────────────────────────────────
+duckduckgo-search # Free web search fallback (no API key required)
+# Optional: pip install langchain-tavily  (set TAVILY_API_KEY in .env for better results)
+
+# ── REST API ──────────────────────────────────────────────────────────────────
+fastapi
+uvicorn[standard]

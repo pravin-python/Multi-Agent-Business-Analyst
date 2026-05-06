@@ -5,12 +5,12 @@ MABA System — Entry Point
 
 Usage:
     python main.py
-
-    Or with a requirement file:
     python main.py --requirement path/to/requirement.txt
+    python main.py --debug
 
 Environment:
     Set GOOGLE_API_KEY in .env before running.
+    Optional: GEMINI_MODEL, GEMINI_MODEL_POWERFUL, TAVILY_API_KEY, ENABLE_CHECKPOINTING
 """
 
 from __future__ import annotations
@@ -21,6 +21,9 @@ from pathlib import Path
 from typing import Iterator
 
 from langchain_core.messages import AIMessage, HumanMessage
+from rich.live import Live
+from rich.columns import Columns
+from rich.panel import Panel
 
 from config import OUTPUT_DIR
 from graph import build_maba_graph
@@ -31,9 +34,30 @@ from utils import (
     log_pipeline_banner,
     build_requirement_context,
     utc_now_str,
+    make_run_dir,
+    get_run_dir,
 )
+from utils.logger import PipelineProgressTracker, AGENT_ORDER
 
 logger = get_logger(__name__)
+
+# Map keywords in AI messages to agent names for progress tracking
+_AGENT_KEYWORDS: dict[str, str] = {
+    "planner_agent":              "planner_agent",
+    "requirement_analyzer":       "requirement_analyzer_agent",
+    "task_decomposer":            "task_decomposer_agent",
+    "documentation_agent":        "documentation_agent",
+    "architecture_agent":         "architecture_agent",
+    "research_agent":             "research_agent",
+    "risk_agent":                 "risk_agent",
+    "compliance_agent":           "compliance_agent",
+    "user_journey_agent":         "user_journey_agent",
+    "database_schema_agent":      "database_schema_agent",
+    "estimation_agent":           "estimation_agent",
+    "stakeholder_agent":          "stakeholder_agent",
+    "test_plan_agent":            "test_plan_agent",
+    "qa_review_agent":            "qa_review_agent",
+}
 
 
 # ──────────────────────────────────────────────
@@ -57,6 +81,12 @@ def parse_args() -> argparse.Namespace:
         default=False,
         help="Enable LangGraph debug tracing.",
     )
+    parser.add_argument(
+        "--no-versioning",
+        action="store_true",
+        default=False,
+        help="Disable per-run output subdirectory (all outputs go to outputs/).",
+    )
     return parser.parse_args()
 
 
@@ -65,12 +95,7 @@ def parse_args() -> argparse.Namespace:
 # ──────────────────────────────────────────────
 
 def collect_requirement_interactive() -> ClientRequirement:
-    """
-    Interactively collect project requirement details from the user via CLI.
-
-    Returns:
-        Populated ClientRequirement instance.
-    """
+    """Interactively collect project requirement details from the user via CLI."""
     console.print("\n[bold cyan]═══════════════════════════════════════════[/bold cyan]")
     console.print("[bold cyan]  MABA System — New Project Intake[/bold cyan]")
     console.print("[bold cyan]═══════════════════════════════════════════[/bold cyan]\n")
@@ -143,38 +168,72 @@ def load_requirement_from_file(path: Path) -> str:
 
 
 # ──────────────────────────────────────────────
-# Stream Output Printer
+# Progress-aware Stream Printer
 # ──────────────────────────────────────────────
 
-def print_streamed_output(stream: Iterator) -> None:
-    """Pretty-print streamed agent events to console."""
-    console.print("\n[bold cyan]── Agent Output ──────────────────────[/bold cyan]\n")
+def print_streamed_output(stream: Iterator, tracker: PipelineProgressTracker) -> None:
+    """Pretty-print streamed agent events and update the progress tracker."""
+    output_lines: list[str] = []
 
-    for chunk in stream:
-        if isinstance(chunk, dict):
-            # LangGraph state updates
-            for key, value in chunk.items():
-                if key == "messages" and isinstance(value, list):
-                    for msg in value:
-                        if isinstance(msg, AIMessage) and msg.content:
-                            console.print(msg.content, markup=False)
-        elif hasattr(chunk, "content"):
-            console.print(chunk.content, markup=False)
+    with Live(tracker.build_table(), console=console, refresh_per_second=4) as live:
+        for chunk in stream:
+            content: str = ""
+
+            if isinstance(chunk, dict):
+                for key, value in chunk.items():
+                    if key == "messages" and isinstance(value, list):
+                        for msg in value:
+                            if isinstance(msg, AIMessage) and msg.content:
+                                content = str(msg.content)
+            elif hasattr(chunk, "content"):
+                content = str(chunk.content)
+
+            if content:
+                # Update tracker based on which agents are mentioned
+                for keyword, agent_name in _AGENT_KEYWORDS.items():
+                    if keyword in content.lower():
+                        if "complet" in content.lower() or "done" in content.lower() or "saved" in content.lower():
+                            tracker.set(agent_name, "completed")
+                        elif "starting" in content.lower() or "calling" in content.lower() or "running" in content.lower():
+                            tracker.set(agent_name, "running")
+
+                output_lines.append(content)
+                live.update(tracker.build_table())
+
+    # Print collected output after live display ends
+    console.print("\n[bold cyan]── Agent Output ──────────────────────[/bold cyan]\n")
+    for line in output_lines:
+        console.print(line, markup=False)
 
 
 # ──────────────────────────────────────────────
 # Main Runner
 # ──────────────────────────────────────────────
 
-def run(requirement: ClientRequirement, debug: bool = False) -> None:
+def run(
+    requirement: ClientRequirement,
+    debug: bool = False,
+    versioning: bool = True,
+) -> None:
     """
     Run the full MABA pipeline for a given client requirement.
 
     Args:
         requirement: Populated ClientRequirement instance.
         debug: Enable debug tracing.
+        versioning: Create a versioned output subdirectory for this run.
     """
     log_pipeline_banner(requirement.project_name)
+
+    # ── Set up run-scoped output directory ──
+    if versioning:
+        run_dir = make_run_dir(requirement.project_name)
+    else:
+        from utils import set_run_dir
+        set_run_dir(OUTPUT_DIR)
+        run_dir = OUTPUT_DIR
+
+    run_id = run_dir.name
 
     # ── Build context message for the executor agent ──
     context = build_requirement_context(
@@ -186,6 +245,7 @@ def run(requirement: ClientRequirement, debug: bool = False) -> None:
             "client_name":        requirement.client_name,
             "deadline":           requirement.deadline,
             "additional_context": requirement.additional_context,
+            "run_id":             run_id,
         },
     )
 
@@ -195,23 +255,27 @@ def run(requirement: ClientRequirement, debug: bool = False) -> None:
     # ── Initial message to executor ──
     initial_message = HumanMessage(
         content=(
-            f"New IT project requirement received at {utc_now_str()}.\n\n"
+            f"New IT project requirement received at {utc_now_str()}.\n"
+            f"Run ID: {run_id}\n\n"
             f"{context}\n\n"
             "Please process this requirement through the full MABA pipeline following your execution protocol."
         )
     )
 
     console.print(f"\n[bold green]Starting MABA pipeline for:[/bold green] {requirement.project_name}")
-    console.print(f"[dim]Outputs will be saved to: {OUTPUT_DIR}[/dim]\n")
+    console.print(f"[bold green]Run ID:[/bold green] {run_id}")
+    console.print(f"[dim]Outputs will be saved to: {run_dir}[/dim]\n")
 
-    # ── Stream execution ──
+    tracker = PipelineProgressTracker()
+
     try:
-        stream = graph.stream(
-            {"messages": [initial_message]},
-            stream_mode="values",
-            config={"recursion_limit": 100},
-        )
-        print_streamed_output(stream)
+        stream_kwargs: dict = {
+            "input": {"messages": [initial_message]},
+            "stream_mode": "values",
+            "config": {"recursion_limit": 150},
+        }
+        stream = graph.stream(**stream_kwargs)
+        print_streamed_output(stream, tracker)
 
     except Exception as exc:
         logger.exception("Pipeline failed with error: %s", exc)
@@ -220,8 +284,15 @@ def run(requirement: ClientRequirement, debug: bool = False) -> None:
 
     console.print(
         f"\n[bold green]✓ MABA Pipeline Complete![/bold green] "
-        f"Check outputs at: [cyan]{OUTPUT_DIR}[/cyan]"
+        f"Check outputs at: [cyan]{run_dir}[/cyan]"
     )
+
+    # ── Print deliverables summary ──
+    generated = list(run_dir.iterdir()) if run_dir.exists() else []
+    if generated:
+        console.print("\n[bold]Generated Deliverables:[/bold]")
+        for f in sorted(generated):
+            console.print(f"  [cyan]→[/cyan] {f.name}")
 
 
 # ──────────────────────────────────────────────
@@ -232,7 +303,6 @@ def main() -> None:
     args = parse_args()
 
     if args.requirement:
-        # File mode: load requirement from file, use defaults for metadata
         req_text = load_requirement_from_file(args.requirement)
         requirement = ClientRequirement(
             project_name=args.requirement.stem.replace("_", " ").title(),
@@ -241,10 +311,9 @@ def main() -> None:
             requirement_text=req_text,
         )
     else:
-        # Interactive mode
         requirement = collect_requirement_interactive()
 
-    run(requirement, debug=args.debug)
+    run(requirement, debug=args.debug, versioning=not args.no_versioning)
 
 
 if __name__ == "__main__":

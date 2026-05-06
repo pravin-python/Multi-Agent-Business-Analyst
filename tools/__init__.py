@@ -12,6 +12,15 @@ from .build_raci_matrix import build_raci_matrix
 from .validate_deliverable_completeness import validate_deliverable_completeness
 from .save_final_report import save_final_report
 from .search_company_knowledge import search_company_knowledge
+# New tools
+from .web_search import web_search
+from .save_docx_document import save_docx_document
+from .save_excel_report import save_excel_report
+from .save_test_plan_document import save_test_plan_document
+from .save_compliance_report import save_compliance_report
+from .save_user_journey_document import save_user_journey_document
+from .save_database_schema import save_database_schema
+from .request_clarification import request_clarification
 from .registry import TOOL_REGISTRY
 
 __all__ = [
@@ -30,4 +39,12 @@ __all__ = [
     "validate_deliverable_completeness",
     "save_final_report",
     "search_company_knowledge",
+    "web_search",
+    "save_docx_document",
+    "save_excel_report",
+    "save_test_plan_document",
+    "save_compliance_report",
+    "save_user_journey_document",
+    "save_database_schema",
+    "request_clarification",
 ]
