@@ -3,6 +3,7 @@ langchain-core
 langchain-google-genai
 langchain-community
 langchain-chroma
+langchain-tavily           # Tavily AI search — primary web search provider for research_agent
 langgraph
 deepagents
 
@@ -20,9 +21,8 @@ rich
 python-docx       # DOCX output for BRD, FRD, SRS, etc.
 openpyxl          # Excel output for risk register, RACI, estimation
 
-# ── Web Search (Research Agent) ───────────────────────────────────────────────
-duckduckgo-search # Free web search fallback (no API key required)
-# Optional: pip install langchain-tavily  (set TAVILY_API_KEY in .env for better results)
+# ── Web Search ────────────────────────────────────────────────────────────────
+duckduckgo-search # Free zero-config fallback (used when TAVILY_API_KEY is not set)
 
 # ── REST API ──────────────────────────────────────────────────────────────────
 fastapi

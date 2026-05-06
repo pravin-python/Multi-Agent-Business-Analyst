@@ -18,7 +18,24 @@ from rich.theme import Theme
 from rich.panel import Panel
 from rich.text import Text
 
+import os
+import json
+from datetime import datetime
+from pathlib import Path
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.outputs import LLMResult
+
 from config import LOG_LEVEL
+
+# ──────────────────────────────────────────────
+# Directory Setup
+# ──────────────────────────────────────────────
+
+LOGS_DIR = Path(__file__).parent.parent / "logs"
+LOGS_DIR.mkdir(exist_ok=True)
+
+APP_LOG_FILE = LOGS_DIR / "maba_system.log"
+TOKEN_LOG_FILE = LOGS_DIR / "tokens.log"
 
 # ──────────────────────────────────────────────
 # Rich Console Setup
@@ -135,7 +152,10 @@ class PipelineProgressTracker:
 # ──────────────────────────────────────────────
 
 def get_logger(name: str) -> logging.Logger:
-    """Return a named logger configured with Rich handler."""
+    """Return a named logger configured with Rich handler and File handler."""
+    file_handler = logging.FileHandler(APP_LOG_FILE, encoding='utf-8')
+    file_handler.setFormatter(logging.Formatter("[%(asctime)s] %(levelname)s [%(name)s]: %(message)s"))
+
     logging.basicConfig(
         level=getattr(logging, LOG_LEVEL.upper(), logging.INFO),
         format="%(message)s",
@@ -146,7 +166,8 @@ def get_logger(name: str) -> logging.Logger:
                 rich_tracebacks=True,
                 show_path=False,
                 markup=True,
-            )
+            ),
+            file_handler
         ],
         force=True,
     )
@@ -171,3 +192,59 @@ def log_agent_error(agent_name: str, error: str) -> None:
 
 def log_pipeline_banner(project_name: str) -> None:
     console.rule(f"[bold cyan] MABA System — {project_name} [/bold cyan]")
+
+# ──────────────────────────────────────────────
+# Token Tracking
+# ──────────────────────────────────────────────
+
+def log_token_usage(component: str, input_tokens: int, output_tokens: int, total_tokens: int) -> None:
+    """Log token usage to a dedicated JSON Lines file."""
+    record = {
+        "timestamp": datetime.now().isoformat(),
+        "component": component,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": total_tokens
+    }
+    with open(TOKEN_LOG_FILE, "a", encoding="utf-8") as f:
+        f.write(json.dumps(record) + "\n")
+
+class TokenTrackingCallbackHandler(BaseCallbackHandler):
+    """Langchain callback to automatically track and log token usage."""
+    def __init__(self, component_name: str = "LLM_Call"):
+        self.component_name = component_name
+
+    def on_llm_end(self, response: LLMResult, **kwargs) -> None:
+        prompt_tokens, completion_tokens, total_tokens = 0, 0, 0
+        
+        # Try to identify the specific agent from LangChain/LangGraph tags
+        actual_component = self.component_name
+        tags = kwargs.get("tags", [])
+        for tag in tags:
+            # Check if any tag matches our known agent names
+            if tag in AGENT_ORDER or tag.endswith("_agent"):
+                actual_component = tag
+                break
+        
+        # Langchain standard response tracking
+        if response.llm_output and "token_usage" in response.llm_output:
+            usage = response.llm_output["token_usage"]
+            prompt_tokens = usage.get("prompt_tokens", 0)
+            completion_tokens = usage.get("completion_tokens", 0)
+            total_tokens = usage.get("total_tokens", 0)
+            
+        # Fallback for chat models (like Gemini/OpenAI ChatModels)
+        elif response.generations and len(response.generations) > 0 and len(response.generations[0]) > 0:
+            gen = response.generations[0][0]
+            message = gen.message if hasattr(gen, "message") else None
+            
+            if message and hasattr(message, "usage_metadata") and message.usage_metadata:
+                usage = message.usage_metadata
+                prompt_tokens = usage.get("input_tokens", 0)
+                completion_tokens = usage.get("output_tokens", 0)
+                total_tokens = usage.get("total_tokens", 0)
+
+        if total_tokens > 0:
+            log_token_usage(actual_component, prompt_tokens, completion_tokens, total_tokens)
+            console.print(f"[dim cyan]Tokens ({actual_component}) | In: {prompt_tokens} | Out: {completion_tokens} | Total: {total_tokens}[/dim cyan]")
+

@@ -12,7 +12,7 @@ from .build_raci_matrix import build_raci_matrix
 from .validate_deliverable_completeness import validate_deliverable_completeness
 from .save_final_report import save_final_report
 from .search_company_knowledge import search_company_knowledge
-from .web_search import web_search
+from .web_search import web_search, web_search_batch
 from .save_docx_document import save_docx_document
 from .save_excel_report import save_excel_report
 from .save_test_plan_document import save_test_plan_document
@@ -37,6 +37,7 @@ TOOL_REGISTRY = {
     "save_final_report":               save_final_report,
     "search_company_knowledge":        search_company_knowledge,
     "web_search":                      web_search,
+    "web_search_batch":                web_search_batch,
     "save_docx_document":              save_docx_document,
     "save_excel_report":               save_excel_report,
     "save_test_plan_document":         save_test_plan_document,

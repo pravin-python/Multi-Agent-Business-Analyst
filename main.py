@@ -37,7 +37,7 @@ from utils import (
     make_run_dir,
     get_run_dir,
 )
-from utils.logger import PipelineProgressTracker, AGENT_ORDER
+from utils.logger import PipelineProgressTracker, AGENT_ORDER, TokenTrackingCallbackHandler
 
 logger = get_logger(__name__)
 
@@ -272,7 +272,10 @@ def run(
         stream_kwargs: dict = {
             "input": {"messages": [initial_message]},
             "stream_mode": "values",
-            "config": {"recursion_limit": 150},
+            "config": {
+                "recursion_limit": 150,
+                "callbacks": [TokenTrackingCallbackHandler("MABA_Executor")]
+            },
         }
         stream = graph.stream(**stream_kwargs)
         print_streamed_output(stream, tracker)
