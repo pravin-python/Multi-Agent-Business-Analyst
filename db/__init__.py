@@ -7,6 +7,7 @@ from .crud import (
     get_all_runs,
     get_agent_outputs,
     get_agent_output,
+    get_completed_outputs,
 )
 
 __all__ = [
@@ -14,4 +15,5 @@ __all__ = [
     "upsert_run", "update_run_status", "save_agent_output",
     "get_run", "get_all_runs",
     "get_agent_outputs", "get_agent_output",
+    "get_completed_outputs",
 ]

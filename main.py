@@ -25,6 +25,13 @@ from rich.live import Live
 from rich.columns import Columns
 from rich.panel import Panel
 
+# ── Windows UTF-8 fix ─────────────────────────────────────────────────────────
+# Prevents 'charmap' UnicodeEncodeError when Rich prints unicode symbols (✓, →)
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 from config import OUTPUT_DIR
 from graph import build_maba_graph
 from models import ClientRequirement, ProjectType, PriorityLevel
@@ -45,11 +52,14 @@ logger = get_logger(__name__)
 # Initialise DB tables on import (idempotent)
 init_db()
 
-# Map keywords in AI messages to agent names for progress tracking
+# Map subagent_type values → canonical agent names for progress tracking.
+# Keys include both the exact SubAgent.name (primary lookup) and short
+# substrings (fallback in case the LLM abbreviates the name).
 _AGENT_KEYWORDS: dict[str, str] = {
+    # ── Exact subagent_type names (deepagents TaskToolSchema.subagent_type) ──
     "planner_agent":              "planner_agent",
-    "requirement_analyzer":       "requirement_analyzer_agent",
-    "task_decomposer":            "task_decomposer_agent",
+    "requirement_analyzer_agent": "requirement_analyzer_agent",
+    "task_decomposer_agent":      "task_decomposer_agent",
     "documentation_agent":        "documentation_agent",
     "architecture_agent":         "architecture_agent",
     "research_agent":             "research_agent",
@@ -61,6 +71,9 @@ _AGENT_KEYWORDS: dict[str, str] = {
     "stakeholder_agent":          "stakeholder_agent",
     "test_plan_agent":            "test_plan_agent",
     "qa_review_agent":            "qa_review_agent",
+    # ── Substring fallbacks (robustness if LLM abbreviates) ──────────────────
+    "requirement_analyzer":       "requirement_analyzer_agent",
+    "task_decomposer":            "task_decomposer_agent",
 }
 
 
@@ -225,6 +238,8 @@ def print_streamed_output(
     # Per-agent output buffer so we can save the full text on completion
     _agent_buffer: dict[str, list[str]] = {a: [] for a in _AGENT_KEYWORDS.values()}
     _agent_started_at: dict[str, str] = {}
+    # Map tool call id → agent name so ToolMessage completion is reliable
+    _active_tool_calls: dict[str, str] = {}
 
     with Live(tracker.build_table(), console=console, refresh_per_second=4) as live:
         for chunk in stream:
@@ -246,78 +261,62 @@ def print_streamed_output(
                     content = str(msg.content)
 
                 if content:
-                    for keyword, agent_name in _AGENT_KEYWORDS.items():
-                        if keyword in content.lower():
-                            if (
-                                "complet" in content.lower()
-                                or "done" in content.lower()
-                                or "saved" in content.lower()
-                                or "finish" in content.lower()
-                            ):
-                                tracker.set(agent_name, "completed")
-                                # Persist completed agent output to SQLite
-                                if run_id:
-                                    full_output = "\n".join(_agent_buffer.get(agent_name, []))
-                                    save_agent_output(
-                                        run_id=run_id,
-                                        agent_name=agent_name,
-                                        status="completed",
-                                        output=full_output,
-                                        started_at=_agent_started_at.get(agent_name),
-                                        finished_at=__import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat(),
-                                    )
-                            elif (
-                                "starting" in content.lower()
-                                or "calling" in content.lower()
-                                or "running" in content.lower()
-                            ):
-                                tracker.set(agent_name, "running")
-                                if run_id and agent_name not in _agent_started_at:
-                                    _agent_started_at[agent_name] = __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()
-                                    save_agent_output(
-                                        run_id=run_id,
-                                        agent_name=agent_name,
-                                        status="running",
-                                        started_at=_agent_started_at[agent_name],
-                                    )
                     output_lines.append(content)
 
                 # Track Tool Calls (Agent Starting)
                 if getattr(msg, "tool_calls", None):
                     for tc in msg.tool_calls:
-                        if tc.get("name") == "task":
-                            agent = tc.get("args", {}).get("agent_name", "")
-                            for keyword, agent_name in _AGENT_KEYWORDS.items():
-                                if keyword in agent.lower():
-                                    tracker.set(agent_name, "running")
-                                    output_lines.append(f"▶️ [System] Delegating task to: {agent_name}...")
-                                    if run_id and agent_name not in _agent_started_at:
-                                        _agent_started_at[agent_name] = __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()
-                                        save_agent_output(
-                                            run_id=run_id,
-                                            agent_name=agent_name,
-                                            status="running",
-                                            started_at=_agent_started_at[agent_name],
-                                        )
-
-                # Track Tool Messages (Agent Completed) — capture the actual output text
-                if msg.__class__.__name__ == "ToolMessage" and getattr(msg, "name", "") == "task":
-                    tc_content = str(msg.content)
-                    for keyword, agent_name in _AGENT_KEYWORDS.items():
-                        if keyword in tc_content.lower():
-                            _agent_buffer[agent_name].append(tc_content)
-                            tracker.set(agent_name, "completed")
-                            output_lines.append(f"✅ [System] Received output from: {agent_name}.")
-                            if run_id:
-                                full_output = "\n".join(_agent_buffer[agent_name])
+                        if tc.get("name") != "task":
+                            continue
+                        tc_id = str(tc.get("id") or "")
+                        args_dict = tc.get("args", {}) or {}
+                        # deepagents TaskToolSchema uses "subagent_type", not "agent_name"
+                        agent = str(
+                            args_dict.get("subagent_type", "") or args_dict.get("agent_name", "")
+                        ).lower()
+                        if not agent:
+                            continue
+                        # Direct lookup first (subagent_type IS the canonical name)
+                        matched_name = _AGENT_KEYWORDS.get(agent, "")
+                        if not matched_name:
+                            for keyword, kw_name in _AGENT_KEYWORDS.items():
+                                if keyword in agent:
+                                    matched_name = kw_name
+                                    break
+                        if matched_name:
+                            tracker.set(matched_name, "running")
+                            output_lines.append(f"▶️ [System] Delegating task to: {matched_name}...")
+                            if tc_id:
+                                _active_tool_calls[tc_id] = matched_name
+                            if run_id and matched_name not in _agent_started_at:
+                                _agent_started_at[matched_name] = __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()
                                 save_agent_output(
                                     run_id=run_id,
-                                    agent_name=agent_name,
-                                    status="completed",
-                                    output=full_output,
-                                    started_at=_agent_started_at.get(agent_name),
-                                    finished_at=__import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat(),
+                                    agent_name=matched_name,
+                                    status="running",
+                                    started_at=_agent_started_at[matched_name],
                                 )
+
+                # Track Tool Messages (Agent Completed) — capture the actual output text
+                # deepagents ToolMessages do NOT set name="task"; match only by tool_call_id
+                if msg.__class__.__name__ == "ToolMessage":
+                    tc_content = str(msg.content) if msg.content is not None else ""
+                    tc_id = str(getattr(msg, "tool_call_id", "") or "")
+                    agent_name = _active_tool_calls.get(tc_id, "")
+                    if agent_name:
+                        _agent_buffer[agent_name].append(tc_content)
+                        tracker.set(agent_name, "completed")
+                        output_lines.append(f"✅ [System] Received output from: {agent_name}.")
+                        if run_id:
+                            full_output = "\n".join(_agent_buffer[agent_name]).strip()
+                            save_agent_output(
+                                run_id=run_id,
+                                agent_name=agent_name,
+                                status="completed",
+                                output=full_output,
+                                started_at=_agent_started_at.get(agent_name),
+                                finished_at=__import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat(),
+                            )
 
             live.update(tracker.build_table())
 
@@ -344,17 +343,22 @@ def run(
         debug: Enable debug tracing.
         versioning: Create a versioned output subdirectory for this run.
     """
+    import uuid
     log_pipeline_banner(requirement.project_name)
 
-    # ── Set up run-scoped output directory ──
+    # ── Generate a stable short run ID (same format as API) ──────────────────
+    run_id = f"run_{uuid.uuid4().hex[:8]}"
+
+    # ── Set up run-scoped output directory ────────────────────────────────────
+    # Pass run_id so the directory name embeds it (e.g. run_abc12345_myproject_20240101_120000).
+    # This allows _find_run_dir(run_id) in doc_generator and crud._save_docx to
+    # locate the folder reliably.
     if versioning:
-        run_dir = make_run_dir(requirement.project_name)
+        run_dir = make_run_dir(requirement.project_name, run_id=run_id)
     else:
         from utils import set_run_dir
         set_run_dir(OUTPUT_DIR)
         run_dir = OUTPUT_DIR
-
-    run_id = run_dir.name
 
     # ── Build context message for the executor agent ──
     context = build_requirement_context(
@@ -414,9 +418,23 @@ def run(
         print_streamed_output(stream, tracker, run_id=run_id)
         update_run_status(run_id, "completed")
 
+        # ── Generate master report ──────────────────────────────────────────
+        try:
+            from utils.doc_generator import generate_master_docs
+            doc_paths = generate_master_docs(run_id)
+            console.print(f"\n[bold green]Master report saved:[/bold green]")
+            if doc_paths.get("markdown"):
+                console.print(f"  [cyan]→[/cyan] {doc_paths['markdown'].name}")
+            if doc_paths.get("docx"):
+                console.print(f"  [cyan]→[/cyan] {doc_paths['docx'].name}")
+        except Exception as doc_exc:
+            logger.warning("Could not generate master docs: %s", doc_exc)
+            console.print(f"[yellow]⚠ Master report generation skipped: {doc_exc}[/yellow]")
+
     except Exception as exc:
         logger.exception("Pipeline failed with error: %s", exc)
         console.print(f"\n[bold red]Pipeline Error:[/bold red] {exc}")
+        console.print("[dim]Tip: ensure GOOGLE_API_KEY is set in your .env and you run from the ba_agent folder.[/dim]")
         update_run_status(run_id, "failed")
         sys.exit(1)
 

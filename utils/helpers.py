@@ -37,15 +37,18 @@ def get_run_dir() -> Path:
     return _current_run_dir
 
 
-def make_run_dir(project_name: str) -> Path:
+def make_run_dir(project_name: str, run_id: str | None = None) -> Path:
     """
     Create and return a versioned output subdirectory for a run.
 
-    Format: outputs/<slug>_<YYYYMMDD_HHMMSS>/
+    Format:
+        - outputs/<slug>_<YYYYMMDD_HHMMSS>/
+        - outputs/<run_id>_<slug>_<YYYYMMDD_HHMMSS>/   (when run_id is provided)
     """
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     safe_name = slug(project_name)
-    run_dir = OUTPUT_DIR / f"{safe_name}_{timestamp}"
+    prefix = f"{run_id}_" if run_id else ""
+    run_dir = OUTPUT_DIR / f"{prefix}{safe_name}_{timestamp}"
     run_dir.mkdir(parents=True, exist_ok=True)
     set_run_dir(run_dir)
     return run_dir
@@ -81,8 +84,18 @@ def utc_now_str() -> str:
 
 
 def slug(text: str) -> str:
-    """Convert a project name to a safe filename slug."""
-    return text.lower().strip().replace(" ", "_").replace("/", "-")[:60]
+    """
+    Convert a project name to a safe filename slug.
+    Strips all characters that are illegal in Windows paths: \\ / : * ? " < > |
+    Also collapses repeated underscores and trims to 60 chars.
+    """
+    import re
+    safe = re.sub(r'[\\/:*?"<>|]', "", text)   # remove Windows-illegal chars
+    safe = safe.strip().lower()
+    safe = re.sub(r"[\s]+", "_", safe)           # spaces → underscore
+    safe = re.sub(r"_+", "_", safe)              # collapse repeated underscores
+    safe = safe.strip("_")                        # trim leading/trailing underscores
+    return safe[:60]
 
 
 # ──────────────────────────────────────────────

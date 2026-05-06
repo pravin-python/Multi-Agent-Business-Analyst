@@ -192,3 +192,19 @@ def get_agent_output(run_id: str, agent_name: str) -> dict[str, Any] | None:
             (run_id, agent_name),
         ).fetchone()
     return dict(row) if row else None
+
+
+def get_completed_outputs(run_id: str) -> dict[str, str]:
+    """
+    Return a {agent_name: output_text} dict for every agent that
+    completed successfully and has non-empty output.
+    Used by doc_generator to assemble the master report.
+    """
+    with get_db() as conn:
+        rows = conn.execute(
+            """SELECT agent_name, output FROM agent_outputs
+               WHERE run_id=? AND status='completed' AND output != ''
+               ORDER BY id ASC""",
+            (run_id,),
+        ).fetchall()
+    return {row["agent_name"]: row["output"] for row in rows}

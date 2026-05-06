@@ -11,50 +11,53 @@ What makes this system unique is its **Company-Specific Knowledge Base (RAG)**. 
 ## 🏗️ Architecture
 
 ```text
-Client Requirement + templates/company_sop.md
-       │
-       ▼
-┌─────────────────────────────────────────────────────────┐
-│              EXECUTOR AGENT (Gemini 2.0 Flash)          │
-│                  via create_deep_agent                  │
-│                                                         │
-│  Step 1 ──► planner_agent                               │
-│  Step 2 ──► requirement_analyzer_agent                  │
-│  Step 3 ──► task_decomposer_agent                       │
-│                                                         │
-│             ┌─────────────────────────┐                 │
-│  Step 4 ──► │ documentation_agent     │ ◄── (Reads SOP) │
-│  (Parallel) │ architecture_agent      │ ◄──┐            │
-│             │ research_agent          │    │            │
-│             │ risk_agent              │    │            │
-│             └─────────────────────────┘    │            │
-│                                            │(Queries)   │
-│  Step 5 ──► estimation_agent  ◄────────────┘            │
-│  Step 6 ──► stakeholder_agent                           │
-│                                                         │
-│  Step 7 ──► qa_review_agent  (final QA gate)            │
-└─────────────────────────────────────────────────────────┘
-       │                               ▲
-       ▼                               │
-Final Deliverables           chroma_db/ (Vector DB)
-(saved to ./outputs/)        Company Knowledge (RAG)
+Entry points
+  - main.py (CLI) OR api.py (FastAPI)
+            │
+            ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│           MABA Executor (DeepAgents create_deep_agent + LangGraph)    │
+│           LLM: Gemini (configurable via .env / config/settings.py)    │
+│                                                                      │
+│  Step 1  ─► planner_agent                                            │
+│            └─ if CONFIDENCE_LOW → request_clarification (HITL)        │
+│  Step 2  ─► requirement_analyzer_agent                                │
+│  Step 3  ─► task_decomposer_agent                                     │
+│                                                                      │
+│  Step 4  ─► PARALLEL specialists (run together):                      │
+│            - documentation_agent   (uses templates/company_sop.md)     │
+│            - architecture_agent    (RAG: chroma_db/ via Chroma)        │
+│            - research_agent        (web_search / web_search_batch)     │
+│            - risk_agent            (Markdown + Excel)                  │
+│            - compliance_agent      (Markdown)                          │
+│            - user_journey_agent    (Markdown)                          │
+│            - database_schema_agent (Markdown)                          │
+│                                                                      │
+│  Step 5  ─► estimation_agent     (RAG + Excel)                         │
+│  Step 6  ─► stakeholder_agent    (Excel RACI)                          │
+│  Step 7  ─► test_plan_agent      (Markdown)                            │
+│  Step 8  ─► qa_review_agent      (final QA gate + master report)       │
+└──────────────────────────────────────────────────────────────────────┘
+            │
+            ├─ outputs/<run_id>/      (all generated deliverables)
+            ├─ maba_history.db        (SQLite run + per-agent output history)
+            └─ logs/                 (pipeline + token logs)
 ```
 
 ## 🚀 How It Works (The Workflow)
 
-The MABA system leverages a team of 10 specialized AI sub-agents orchestrated by a main Executor Agent (powered by DeepAgents & LangGraph). 
+The MABA system leverages **14 specialist AI sub-agents** orchestrated by a main **Executor Agent** (powered by **DeepAgents + LangGraph streaming**). It can run via the **CLI** (`main.py`) or via the **REST API** (`api.py`).
 
 Here is the step-by-step workflow:
 
 1. **Intake & SOP Check**: The system receives the raw client requirement. It immediately loads your company's formatting rules from `templates/company_sop.md`.
-2. **Analysis**: The `PlannerAgent` and `RequirementAnalyzer` break down the requirement into functional user stories, non-functional requirements (NFRs), and identify any gaps or assumptions.
-3. **Task Routing**: The `TaskDecomposer` assigns specific responsibilities to specialized agents.
-4. **Company Knowledge Retrieval (RAG)**:
-   - Before suggesting a tech stack, the `ArchitectureAgent` queries the **ChromaDB Vector Database** using the `search_company_knowledge` tool to ensure it only recommends technologies your company actively uses.
-   - The `EstimationAgent` also queries the database to find standard hour logs (e.g., "how long does our company take to build a Magento e-commerce page?").
-5. **Parallel Execution**: Specialized agents (Risk, Stakeholder, Research) run simultaneously to build their respective sections.
-6. **Documentation**: The `DocumentationAgent` drafts the formal BRD, FRD, and SRS, strictly following the injected SOP guidelines.
-7. **Quality Assurance**: The `QAReviewAgent` verifies that all generated deliverables map perfectly to the original requirement and outputs a final confidence score.
+2. **Planning**: `planner_agent` produces project vision/scope/objectives and a confidence score. If confidence is low, the executor calls `request_clarification` before continuing.
+3. **Requirements Analysis**: `requirement_analyzer_agent` extracts user stories + NFRs and identifies gaps/open questions.
+4. **Task Decomposition**: `task_decomposer_agent` creates a work breakdown and assigns work to specialist agents.
+5. **Parallel Specialist Execution**: these run together: `documentation_agent`, `architecture_agent`, `research_agent`, `risk_agent`, `compliance_agent`, `user_journey_agent`, `database_schema_agent`.
+6. **Company Knowledge Retrieval (RAG)**: `architecture_agent` and `estimation_agent` query `chroma_db/` through `search_company_knowledge` so recommendations follow company standards.
+7. **Estimation + Stakeholders + Testing**: `estimation_agent` (Excel), then `stakeholder_agent` (RACI Excel), then `test_plan_agent`.
+8. **Quality Assurance**: `qa_review_agent` validates completeness/consistency and saves the final consolidated report.
 
 ---
 
@@ -62,27 +65,67 @@ Here is the step-by-step workflow:
 
 ```text
 ba_agent/
-├── main.py                    ← Entry point (interactive CLI)
-├── requirements.txt           ← Project dependencies
-├── seed_knowledge.py          ← Script to initialize the ChromaDB vector database
-├── .env.example               ← Environment template
+├── main.py                      ← CLI entry point (interactive + flags)
+├── api.py                       ← FastAPI entry point (run/poll history + status)
+├── requirements.txt             ← Project dependencies
+├── seed_knowledge.py            ← Initialize ChromaDB knowledge base (creates chroma_db/)
+├── add_knowledge.py             ← Manage knowledge base (add/list/search/delete/import)
+├── .env.example                 ← Environment template
+│
+├── config/
+│   └── settings.py              ← Env-based config (models, OUTPUT_DIR, checkpointing, keys)
+├── models/
+│   └── schemas.py               ← Pydantic schemas (ClientRequirement, enums, report models)
+│
+├── graph/
+│   └── workflow.py              ← Builds the DeepAgents/LangGraph executor graph
+│
+├── agents/
+│   └── subagents.py             ← All 14 SubAgent definitions + prompts + tool wiring
+│
+├── tools/                       ← LangChain tools used by sub-agents
+│   ├── registry.py              ← Tool registry used for consistent wiring
+│   ├── search_company_knowledge.py ← RAG search (ChromaDB)
+│   ├── web_search.py            ← Live web research tools
+│   ├── save_*                   ← Save Markdown / DOCX / Excel deliverables
+│   └── extract_*                ← Requirement extraction helpers (FR/NFR/gaps)
 │
 ├── templates/
-│   └── company_sop.md         ← Fixed SOP formatting rules. Update this with your company's guidelines!
+│   └── company_sop.md           ← SOP formatting rules injected into documentation_agent
 │
-├── chroma_db/                 ← (Auto-generated) Local Vector Database storage
+├── db/
+│   ├── database.py              ← SQLite schema + connection (maba_history.db)
+│   └── crud.py                  ← Save run metadata + per-agent outputs (auto DOCX export)
 │
-├── tools/                     ← Modular LangChain Tools directory
-│   ├── models.py              ← Pydantic schemas for tool inputs
-│   ├── registry.py            ← Central tool registry 
-│   ├── search_company_knowledge.py  ← RAG tool for ChromaDB querying
-│   └── [tool_files.py]        ← Individual tool logics (e.g., extract_nfr, save_brd)
+├── utils/
+│   ├── logger.py                ← Rich progress UI + token tracking callbacks
+│   ├── docx_writer.py           ← Shared Markdown → DOCX converter
+│   └── helpers.py               ← Run-dir + console helpers
 │
-├── agents/                    (Framework specific logic)
-├── graph/                     (LangGraph orchestrator logic)
-├── utils/                     (Helpers, Logger)
-└── outputs/                   ← Auto-created: all generated markdown deliverables are saved here
+├── chroma_db/                  ← (Auto-generated) ChromaDB vector store (company knowledge)
+├── outputs/                    ← (Auto-created) run folders with deliverables
+├── logs/                       ← Runtime logs (pipeline + tokens)
+└── maba_history.db             ← (Auto-created) SQLite history store (runs + agent outputs)
 ```
+
+---
+
+## 🧠 Agent Roster (14 Sub-Agents)
+
+- **planner_agent**: project vision, scope boundary, assumptions, early risks, confidence scoring; triggers clarification if needed.
+- **requirement_analyzer_agent**: extracts functional requirements (user stories + ACs), NFRs, gaps, open questions.
+- **task_decomposer_agent**: breaks work into tasks, dependencies, and routes tasks to specialist agents.
+- **documentation_agent**: generates BRD/FRD/SRS in Markdown and DOCX (injects `templates/company_sop.md`).
+- **architecture_agent**: proposes system architecture + stack; checks company preferences via RAG (`search_company_knowledge`).
+- **research_agent**: live feasibility + integration research via web search tools.
+- **risk_agent**: risk register + mitigations; exports Excel via `save_excel_report`.
+- **compliance_agent**: compliance applicability and requirements (GDPR/SOC2/HIPAA/PCI-DSS).
+- **user_journey_agent**: personas, journey maps, key screen inventory, UX recommendations.
+- **database_schema_agent**: entities/relationships, ERD text, table definitions, indexing notes.
+- **estimation_agent**: hours/cost/timeline + roadmap; uses RAG + exports Excel.
+- **stakeholder_agent**: RACI matrix + communication plan; exports Excel.
+- **test_plan_agent**: test strategy + test cases mapped to FR IDs.
+- **qa_review_agent**: final validation gate + consolidated report (and master Excel summary).
 
 ---
 
