@@ -1,0 +1,33 @@
+# Environments
+.env
+.venv
+venv/
+env/
+ENV/
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Output deliverables
+outputs/
+*.docx
+*.pdf
+
+# Vector Database (ChromaDB)
+chroma_db/
+
+# Logs
+*.log
+logs/
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
