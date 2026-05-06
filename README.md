@@ -120,17 +120,32 @@ Open `templates/company_sop.md` and modify the headers and rules to match your c
 
 ## ▶️ Running the Project
 
-### Interactive Mode (Recommended)
-This will start a CLI wizard where you can paste your client requirements, select the project type, and set priority.
+### Interactive Mode (Default)
+Starts a CLI wizard to collect project details step-by-step.
 ```bash
 python main.py
 ```
 
 ### File Mode
-If you already have a requirement drafted in a text file:
+Specify a project name and a text file containing the requirements.
 ```bash
-python main.py --requirement path/to/my_requirement.txt
+python main.py --name "My Project" --requirement path/to/my_requirement.txt
 ```
+
+### Automated Mode (Power User)
+Run the entire pipeline without any prompts by providing all details via flags:
+```bash
+python main.py --name "E-Commerce Site" --type "new_build" --priority "high" --text "I want a custom Shopify store with 10 pages."
+```
+
+| Flag | Description |
+| :--- | :--- |
+| `--name` | The name of the project (Required for automated mode). |
+| `--text` | Direct requirement text (Required if `--requirement` is not used). |
+| `--type` | Choices: `new_build`, `enhancement`, `migration`, `integration`. |
+| `--priority` | Choices: `critical`, `high`, `medium`, `low`. |
+| `--client` | Name of the client (Optional). |
+| `--deadline` | Project deadline description (Optional). |
 
 ---
 

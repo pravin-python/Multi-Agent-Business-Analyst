@@ -77,7 +77,45 @@ def parse_args() -> argparse.Namespace:
         "--requirement",
         type=Path,
         default=None,
-        help="Path to a .txt file containing the client requirement (optional).",
+        help="Path to a .txt file containing the client requirement.",
+    )
+    parser.add_argument(
+        "--text",
+        type=str,
+        default=None,
+        help="Directly provide the requirement text via CLI.",
+    )
+    parser.add_argument(
+        "--name",
+        type=str,
+        default=None,
+        help="Project Name.",
+    )
+    parser.add_argument(
+        "--type",
+        type=str,
+        choices=[t.value for t in ProjectType],
+        default=None,
+        help="Project Type.",
+    )
+    parser.add_argument(
+        "--priority",
+        type=str,
+        choices=[p.value for p in PriorityLevel],
+        default=None,
+        help="Priority Level.",
+    )
+    parser.add_argument(
+        "--client",
+        type=str,
+        default=None,
+        help="Client Name (optional).",
+    )
+    parser.add_argument(
+        "--deadline",
+        type=str,
+        default=None,
+        help="Deadline (optional).",
     )
     parser.add_argument(
         "--debug",
@@ -89,7 +127,7 @@ def parse_args() -> argparse.Namespace:
         "--no-versioning",
         action="store_true",
         default=False,
-        help="Disable per-run output subdirectory (all outputs go to outputs/).",
+        help="Disable per-run output subdirectory.",
     )
     return parser.parse_args()
 
@@ -402,17 +440,43 @@ def run(
 def main() -> None:
     args = parse_args()
 
-    if args.requirement:
+    # 1. Determine Requirement Text
+    req_text = None
+    if args.text:
+        req_text = args.text
+    elif args.requirement:
         req_text = load_requirement_from_file(args.requirement)
+
+    # 2. Determine if we have enough info for Non-Interactive Mode
+    # We need at least a Project Name and some Requirement Text
+    if args.name and req_text:
+        # Resolve Enums from strings
+        p_type = ProjectType.NEW_BUILD
+        if args.type:
+            p_type = next((t for t in ProjectType if t.value == args.type), ProjectType.NEW_BUILD)
+        
+        p_priority = PriorityLevel.HIGH
+        if args.priority:
+            p_priority = next((p for p in PriorityLevel if p.value == args.priority), PriorityLevel.HIGH)
+
         requirement = ClientRequirement(
-            project_name=args.requirement.stem.replace("_", " ").title(),
-            project_type=ProjectType.NEW_BUILD,
-            priority=PriorityLevel.HIGH,
+            project_name=args.name,
+            project_type=p_type,
+            priority=p_priority,
             requirement_text=req_text,
+            client_name=args.client,
+            deadline=args.deadline
         )
+        console.print("[bold green]Running in Non-Interactive Mode (Flags Detected)[/bold green]")
     else:
+        # Fallback to Interactive Mode if key info is missing
+        if (args.name or req_text) and not (args.name and req_text):
+            console.print("[yellow]Partial flags detected, but both --name and requirement (--text or --requirement) are needed for automated mode.[/yellow]")
+            console.print("[dim]Falling back to interactive collection...\n[/dim]")
+        
         requirement = collect_requirement_interactive()
 
+    # 3. Execute
     run(requirement, debug=args.debug, versioning=not args.no_versioning)
 
 
