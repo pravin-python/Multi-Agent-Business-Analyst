@@ -38,8 +38,12 @@ from utils import (
     get_run_dir,
 )
 from utils.logger import PipelineProgressTracker, AGENT_ORDER, TokenTrackingCallbackHandler
+from db import init_db, upsert_run, save_agent_output, update_run_status
 
 logger = get_logger(__name__)
+
+# Initialise DB tables on import (idempotent)
+init_db()
 
 # Map keywords in AI messages to agent names for progress tracking
 _AGENT_KEYWORDS: dict[str, str] = {
@@ -171,10 +175,18 @@ def load_requirement_from_file(path: Path) -> str:
 # Progress-aware Stream Printer
 # ──────────────────────────────────────────────
 
-def print_streamed_output(stream: Iterator, tracker: PipelineProgressTracker) -> None:
-    """Pretty-print streamed agent events and update the progress tracker."""
+def print_streamed_output(
+    stream: Iterator,
+    tracker: PipelineProgressTracker,
+    run_id: str = "",
+) -> None:
+    """Pretty-print streamed agent events, update progress tracker, and persist to SQLite."""
     output_lines: list[str] = []
     processed_ids = set()
+
+    # Per-agent output buffer so we can save the full text on completion
+    _agent_buffer: dict[str, list[str]] = {a: [] for a in _AGENT_KEYWORDS.values()}
+    _agent_started_at: dict[str, str] = {}
 
     with Live(tracker.build_table(), console=console, refresh_per_second=4) as live:
         for chunk in stream:
@@ -194,14 +206,42 @@ def print_streamed_output(stream: Iterator, tracker: PipelineProgressTracker) ->
                 content = ""
                 if msg.content:
                     content = str(msg.content)
-                    
+
                 if content:
                     for keyword, agent_name in _AGENT_KEYWORDS.items():
                         if keyword in content.lower():
-                            if "complet" in content.lower() or "done" in content.lower() or "saved" in content.lower() or "finish" in content.lower():
+                            if (
+                                "complet" in content.lower()
+                                or "done" in content.lower()
+                                or "saved" in content.lower()
+                                or "finish" in content.lower()
+                            ):
                                 tracker.set(agent_name, "completed")
-                            elif "starting" in content.lower() or "calling" in content.lower() or "running" in content.lower():
+                                # Persist completed agent output to SQLite
+                                if run_id:
+                                    full_output = "\n".join(_agent_buffer.get(agent_name, []))
+                                    save_agent_output(
+                                        run_id=run_id,
+                                        agent_name=agent_name,
+                                        status="completed",
+                                        output=full_output,
+                                        started_at=_agent_started_at.get(agent_name),
+                                        finished_at=__import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat(),
+                                    )
+                            elif (
+                                "starting" in content.lower()
+                                or "calling" in content.lower()
+                                or "running" in content.lower()
+                            ):
                                 tracker.set(agent_name, "running")
+                                if run_id and agent_name not in _agent_started_at:
+                                    _agent_started_at[agent_name] = __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()
+                                    save_agent_output(
+                                        run_id=run_id,
+                                        agent_name=agent_name,
+                                        status="running",
+                                        started_at=_agent_started_at[agent_name],
+                                    )
                     output_lines.append(content)
 
                 # Track Tool Calls (Agent Starting)
@@ -213,17 +253,33 @@ def print_streamed_output(stream: Iterator, tracker: PipelineProgressTracker) ->
                                 if keyword in agent.lower():
                                     tracker.set(agent_name, "running")
                                     output_lines.append(f"▶️ [System] Delegating task to: {agent_name}...")
+                                    if run_id and agent_name not in _agent_started_at:
+                                        _agent_started_at[agent_name] = __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()
+                                        save_agent_output(
+                                            run_id=run_id,
+                                            agent_name=agent_name,
+                                            status="running",
+                                            started_at=_agent_started_at[agent_name],
+                                        )
 
-                # Track Tool Messages (Agent Completed)
+                # Track Tool Messages (Agent Completed) — capture the actual output text
                 if msg.__class__.__name__ == "ToolMessage" and getattr(msg, "name", "") == "task":
-                    tc_content = str(msg.content).lower()
-                    # We might not know exactly which agent this tool message belongs to easily from the content,
-                    # but if the agent name is in the result, we can mark it completed.
-                    # Alternatively, if we just assume any tool message ending means progress.
+                    tc_content = str(msg.content)
                     for keyword, agent_name in _AGENT_KEYWORDS.items():
-                        if keyword in tc_content:
+                        if keyword in tc_content.lower():
+                            _agent_buffer[agent_name].append(tc_content)
                             tracker.set(agent_name, "completed")
                             output_lines.append(f"✅ [System] Received output from: {agent_name}.")
+                            if run_id:
+                                full_output = "\n".join(_agent_buffer[agent_name])
+                                save_agent_output(
+                                    run_id=run_id,
+                                    agent_name=agent_name,
+                                    status="completed",
+                                    output=full_output,
+                                    started_at=_agent_started_at.get(agent_name),
+                                    finished_at=__import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat(),
+                                )
 
             live.update(tracker.build_table())
 
@@ -293,6 +349,17 @@ def run(
     console.print(f"[bold green]Run ID:[/bold green] {run_id}")
     console.print(f"[dim]Outputs will be saved to: {run_dir}[/dim]\n")
 
+    # ── Upsert run in SQLite ──
+    upsert_run(
+        run_id=run_id,
+        project_name=requirement.project_name,
+        project_type=requirement.project_type.value,
+        priority=requirement.priority.value,
+        client_name=requirement.client_name,
+        deadline=requirement.deadline,
+        status="running",
+    )
+
     tracker = PipelineProgressTracker()
 
     try:
@@ -306,11 +373,13 @@ def run(
             },
         }
         stream = graph.stream(**stream_kwargs)
-        print_streamed_output(stream, tracker)
+        print_streamed_output(stream, tracker, run_id=run_id)
+        update_run_status(run_id, "completed")
 
     except Exception as exc:
         logger.exception("Pipeline failed with error: %s", exc)
         console.print(f"\n[bold red]Pipeline Error:[/bold red] {exc}")
+        update_run_status(run_id, "failed")
         sys.exit(1)
 
     console.print(

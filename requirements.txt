@@ -27,3 +27,4 @@ duckduckgo-search # Free zero-config fallback (used when TAVILY_API_KEY is not s
 # ── REST API ──────────────────────────────────────────────────────────────────
 fastapi
 uvicorn[standard]
+python-multipart    # Required for file upload endpoints in FastAPI

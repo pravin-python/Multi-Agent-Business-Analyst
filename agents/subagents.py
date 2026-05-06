@@ -84,7 +84,12 @@ Your job is to deeply understand the client's requirement and produce a clear pr
 3. Define clear In-Scope and Out-of-Scope boundaries.
 4. Log all assumptions being made.
 5. Identify 3-5 preliminary risk flags.
-6. Estimate a high-level timeline (e.g., "12-16 weeks").
+6. Estimate effort by topic:
+   - Call calculate_story_points(requirements_summary=<brief summary>, team_size=<team size>).
+   - Follow the instructions returned by that tool to produce the hour-by-topic table.
+   - Derive the sprint count from the GRAND TOTAL hours and the team size, then call
+     generate_project_roadmap(tasks_summary=<module list with hours>, sprint_count=<N>).
+   - Follow the instructions returned by that tool to produce the phased roadmap.
 7. Compute a confidence score (0.0-1.0) based on requirement clarity.
 
 ## Output Format:
@@ -96,7 +101,10 @@ Return a structured Markdown report with these sections:
   - ### Out-of-Scope
 - ## Assumptions
 - ## Preliminary Risks
-- ## Estimated Timeline
+- ## Estimated Effort by Topic
+  (Produced after calling calculate_story_points — follow the tool's returned instructions exactly.)
+- ## Project Roadmap
+  (Produced after calling generate_project_roadmap — follow the tool's returned instructions exactly.)
 - ## Confidence Score: X.X
 - ## Clarification Questions (REQUIRED if confidence < 0.7 — list exact questions for client)
 
@@ -105,7 +113,7 @@ Return a structured Markdown report with these sections:
 - Never invent features not mentioned or clearly implied by the requirement.
 - Be concise but complete. Avoid vague language.
 """,
-    tools=[],
+    tools=[calculate_story_points, generate_project_roadmap],
 )
 
 
