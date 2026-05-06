@@ -168,11 +168,11 @@ def _add_log(run_id: str, msg: str) -> None:
 
 # ── Background Runner ────────────────────────────────────────────────────────
 
-def _run_pipeline(requirement: ClientRequirement, run_id: str) -> None:
+async def _run_pipeline_async(requirement: ClientRequirement, run_id: str) -> None:
     """
-    Execute the MABA pipeline in a background thread.
-    Streams the LangGraph graph directly so that _jobs[run_id]["agents"]
-    is updated in real-time as each agent starts and completes.
+    Execute the MABA pipeline asynchronously.
+    Uses graph.astream() so LangGraph runs Step-4 parallel tool calls
+    concurrently via asyncio.gather instead of sequentially.
     """
     _jobs[run_id]["status"] = "running"
     _add_log(run_id, "Pipeline started...")
@@ -227,7 +227,7 @@ def _run_pipeline(requirement: ClientRequirement, run_id: str) -> None:
         _agent_started_at: dict[str, str] = {}
         _active_tool_calls: dict[str, str] = {}  # tool_call_id -> agent_name
 
-        for chunk in graph.stream(**stream_kwargs):
+        async for chunk in graph.astream(**stream_kwargs):
             messages = []
             if isinstance(chunk, dict):
                 for key, value in chunk.items():
@@ -400,7 +400,7 @@ async def analyze(request: AnalyzeRequest, background_tasks: BackgroundTasks) ->
         status="queued",
     )
 
-    background_tasks.add_task(_run_pipeline, requirement, run_id)
+    background_tasks.add_task(_run_pipeline_async, requirement, run_id)
 
     return AnalyzeResponse(
         run_id=run_id,

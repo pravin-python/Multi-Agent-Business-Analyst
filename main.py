@@ -16,9 +16,10 @@ Environment:
 from __future__ import annotations
 
 import argparse
+import asyncio
 import sys
 from pathlib import Path
-from typing import Iterator
+from typing import AsyncIterator
 
 from langchain_core.messages import AIMessage, HumanMessage
 from rich.live import Live
@@ -228,8 +229,8 @@ def load_requirement_from_file(path: Path) -> str:
 # Progress-aware Stream Printer
 # ──────────────────────────────────────────────
 
-def print_streamed_output(
-    stream: Iterator,
+async def print_streamed_output(
+    stream: AsyncIterator,
     tracker: PipelineProgressTracker,
     run_id: str = "",
 ) -> None:
@@ -244,7 +245,7 @@ def print_streamed_output(
     _active_tool_calls: dict[str, str] = {}
 
     with Live(tracker.build_table(), console=console, refresh_per_second=4) as live:
-        for chunk in stream:
+        async for chunk in stream:
             messages = []
             if isinstance(chunk, dict):
                 for key, value in chunk.items():
@@ -332,7 +333,7 @@ def print_streamed_output(
 # Main Runner
 # ──────────────────────────────────────────────
 
-def run(
+async def run(
     requirement: ClientRequirement,
     debug: bool = False,
     versioning: bool = True,
@@ -416,8 +417,8 @@ def run(
                 "callbacks": [TokenTrackingCallbackHandler("MABA_Executor")]
             },
         }
-        stream = graph.stream(**stream_kwargs)
-        print_streamed_output(stream, tracker, run_id=run_id)
+        stream = graph.astream(**stream_kwargs)
+        await print_streamed_output(stream, tracker, run_id=run_id)
         update_run_status(run_id, "completed")
 
         # ── Generate master report ──────────────────────────────────────────
@@ -497,7 +498,7 @@ def main() -> None:
         requirement = collect_requirement_interactive()
 
     # 3. Execute
-    run(requirement, debug=args.debug, versioning=not args.no_versioning)
+    asyncio.run(run(requirement, debug=args.debug, versioning=not args.no_versioning))
 
 
 if __name__ == "__main__":

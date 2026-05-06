@@ -76,8 +76,10 @@ Call `task("task_decomposer_agent", ...)` with:
   - Analyzed requirements
   - Project type and scope
 
-### Step 4 — Parallel Specialist Execution
-Launch these agents SIMULTANEOUSLY (all 7 in parallel):
+### Step 4 — Parallel Specialist Execution  ⚠️ CRITICAL
+YOU MUST EMIT ALL 7 `task()` CALLS IN A SINGLE RESPONSE — **do NOT wait for one to finish before starting the next**.
+Output all 7 tool calls simultaneously in one message. This is mandatory for parallel execution.
+
   - `task("documentation_agent", ...)`    — Generate BRD, FRD, SRS (Markdown + DOCX)
   - `task("architecture_agent", ...)`     — Tech stack & system design
   - `task("research_agent", ...)`         — Live feasibility research (uses web search)
@@ -85,6 +87,9 @@ Launch these agents SIMULTANEOUSLY (all 7 in parallel):
   - `task("compliance_agent", ...)`       — GDPR / SOC2 / HIPAA / PCI-DSS analysis
   - `task("user_journey_agent", ...)`     — User personas & journey maps
   - `task("database_schema_agent", ...)`  — ERD & table definitions
+
+⚠️ If you call them one-by-one sequentially you are violating this protocol.
+    Issue all 7 `task()` calls in a SINGLE LLM turn before waiting for any results.
 
 Wait for ALL SEVEN to complete before Step 5.
 
