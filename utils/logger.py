@@ -212,41 +212,133 @@ def log_token_usage(component: str, input_tokens: int, output_tokens: int, total
         f.write(json.dumps(record) + "\n")
 
 class TokenTrackingCallbackHandler(BaseCallbackHandler):
-    """Langchain callback to automatically track and log token usage."""
-    def __init__(self, component_name: str = "LLM_Call"):
-        self.component_name = component_name
+    """
+    LangChain callback that correctly attributes each LLM call to the
+    specific sub-agent that triggered it.
 
-    def on_llm_end(self, response: LLMResult, **kwargs) -> None:
-        prompt_tokens, completion_tokens, total_tokens = 0, 0, 0
-        
-        # Try to identify the specific agent from LangChain/LangGraph tags
-        actual_component = self.component_name
-        tags = kwargs.get("tags", [])
-        for tag in tags:
-            # Check if any tag matches our known agent names
+    Strategy:
+      1. on_chain_start  — when a new chain/node starts, record its name in
+                           _run_to_agent if the name matches a known MABA agent.
+      2. on_llm_start    — when an LLM call starts, inherit the agent name from
+                           its parent chain via the parent_run_id hierarchy.
+      3. on_llm_end      — look up the agent name for this run_id and log tokens.
+    """
+
+    def __init__(self, component_name: str = "MABA_Executor") -> None:
+        self.component_name = component_name
+        # run_id (str) → agent_name (str)
+        self._run_to_agent: dict[str, str] = {}
+
+    # ------------------------------------------------------------------
+    # Chain lifecycle — capture node / agent name when a chain starts
+    # ------------------------------------------------------------------
+    def on_chain_start(
+        self,
+        serialized: dict,
+        inputs: dict,
+        *,
+        run_id,
+        parent_run_id=None,
+        tags: list | None = None,
+        metadata: dict | None = None,
+        run_type: str | None = None,
+        name: str | None = None,
+        **kwargs,
+    ) -> None:
+        run_str = str(run_id)
+        parent_str = str(parent_run_id) if parent_run_id else ""
+
+        # 1) Check the chain's explicit name first (deepagents sets this to the subagent name)
+        if name and (name in AGENT_ORDER or name.endswith("_agent")):
+            self._run_to_agent[run_str] = name
+            return
+
+        # 2) Check tags for a known agent name
+        for tag in (tags or []):
             if tag in AGENT_ORDER or tag.endswith("_agent"):
-                actual_component = tag
-                break
-        
-        # Langchain standard response tracking
+                self._run_to_agent[run_str] = tag
+                return
+
+        # 3) Inherit from parent chain
+        if parent_str and parent_str in self._run_to_agent:
+            self._run_to_agent[run_str] = self._run_to_agent[parent_str]
+
+    # ------------------------------------------------------------------
+    # LLM lifecycle — inherit agent name from the parent chain
+    # ------------------------------------------------------------------
+    def on_llm_start(
+        self,
+        serialized: dict,
+        prompts: list,
+        *,
+        run_id,
+        parent_run_id=None,
+        tags: list | None = None,
+        metadata: dict | None = None,
+        **kwargs,
+    ) -> None:
+        run_str    = str(run_id)
+        parent_str = str(parent_run_id) if parent_run_id else ""
+
+        # Check tags first
+        for tag in (tags or []):
+            if tag in AGENT_ORDER or tag.endswith("_agent"):
+                self._run_to_agent[run_str] = tag
+                return
+
+        # Inherit from parent chain
+        if parent_str and parent_str in self._run_to_agent:
+            self._run_to_agent[run_str] = self._run_to_agent[parent_str]
+
+    # ------------------------------------------------------------------
+    # LLM end — look up agent and log tokens
+    # ------------------------------------------------------------------
+    def on_llm_end(self, response: LLMResult, *, run_id, parent_run_id=None, **kwargs) -> None:
+        run_str    = str(run_id)
+        parent_str = str(parent_run_id) if parent_run_id else ""
+
+        # Resolve agent name: own run → parent run → default
+        actual_component = (
+            self._run_to_agent.get(run_str)
+            or self._run_to_agent.get(parent_str)
+            or self.component_name
+        )
+
+        prompt_tokens = completion_tokens = total_tokens = 0
+
+        # Standard LangChain llm_output usage dict
         if response.llm_output and "token_usage" in response.llm_output:
             usage = response.llm_output["token_usage"]
-            prompt_tokens = usage.get("prompt_tokens", 0)
+            prompt_tokens     = usage.get("prompt_tokens", 0)
             completion_tokens = usage.get("completion_tokens", 0)
-            total_tokens = usage.get("total_tokens", 0)
-            
-        # Fallback for chat models (like Gemini/OpenAI ChatModels)
-        elif response.generations and len(response.generations) > 0 and len(response.generations[0]) > 0:
-            gen = response.generations[0][0]
-            message = gen.message if hasattr(gen, "message") else None
-            
-            if message and hasattr(message, "usage_metadata") and message.usage_metadata:
-                usage = message.usage_metadata
-                prompt_tokens = usage.get("input_tokens", 0)
-                completion_tokens = usage.get("output_tokens", 0)
-                total_tokens = usage.get("total_tokens", 0)
+            total_tokens      = usage.get("total_tokens", 0)
+
+        # Fallback: Gemini / OpenAI ChatModel usage_metadata on the message
+        elif response.generations:
+            try:
+                gen = response.generations[0][0]
+                message = getattr(gen, "message", None)
+                if message and hasattr(message, "usage_metadata") and message.usage_metadata:
+                    usage             = message.usage_metadata
+                    prompt_tokens     = usage.get("input_tokens", 0)
+                    completion_tokens = usage.get("output_tokens", 0)
+                    total_tokens      = usage.get("total_tokens", 0)
+            except (IndexError, AttributeError):
+                pass
 
         if total_tokens > 0:
             log_token_usage(actual_component, prompt_tokens, completion_tokens, total_tokens)
-            console.print(f"[dim cyan]Tokens ({actual_component}) | In: {prompt_tokens} | Out: {completion_tokens} | Total: {total_tokens}[/dim cyan]")
+            console.print(
+                f"[dim cyan]Tokens ({actual_component}) | "
+                f"In: {prompt_tokens} | Out: {completion_tokens} | Total: {total_tokens}[/dim cyan]"
+            )
+
+    def on_chain_end(self, outputs: dict, *, run_id, **kwargs) -> None:
+        """Clean up mapping when a chain finishes to keep memory bounded."""
+        self._run_to_agent.pop(str(run_id), None)
+
+    def on_llm_error(self, error: Exception, *, run_id, **kwargs) -> None:
+        self._run_to_agent.pop(str(run_id), None)
+
+
 

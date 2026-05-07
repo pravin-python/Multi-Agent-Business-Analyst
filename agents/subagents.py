@@ -24,7 +24,15 @@ Agent Roster:
 from __future__ import annotations
 
 from pathlib import Path
-from deepagents.middleware.subagents import SubAgent
+from typing import Any, Callable, Sequence
+
+from langchain.agents import create_agent
+from langchain_core.tools import BaseTool
+from deepagents._models import resolve_model
+from deepagents.middleware.subagents import CompiledSubAgent
+from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
+
+from config import GEMINI_MODEL
 
 from tools import (
     extract_functional_requirements,
@@ -68,11 +76,40 @@ if SOP_PATH.exists():
     )
 
 
+# ── Compiled subagent factory ─────────────────────────────────────────────────
+# Each specialist is built as a CompiledSubAgent (pre-built runnable).
+# create_deep_agent uses CompiledSubAgent as-is, bypassing the automatic
+# TodoListMiddleware / FilesystemMiddleware / SummarizationMiddleware that it
+# wraps around plain SubAgent dicts.  Those middlewares caused each subagent to
+# loop through todo items and make 5–10 extra LLM calls — resulting in 100+
+# total LLM calls and multi-hour runtimes.  With CompiledSubAgent every agent
+# calls the LLM just 1–2 times: once to pick tools, once to return the result.
+
+_SUBAGENT_MODEL = resolve_model(GEMINI_MODEL)
+
+
+def _make_compiled_subagent(
+    name: str,
+    description: str,
+    system_prompt: str,
+    tools: Sequence[BaseTool | Callable | dict[str, Any]],
+) -> CompiledSubAgent:
+    """Build a specialist agent with minimal middleware and return as CompiledSubAgent."""
+    runnable = create_agent(
+        _SUBAGENT_MODEL,
+        system_prompt=system_prompt,
+        tools=list(tools),
+        middleware=[PatchToolCallsMiddleware()],
+        name=name,
+    )
+    return CompiledSubAgent(name=name, description=description, runnable=runnable)
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # 1. Planner Agent
 # ──────────────────────────────────────────────────────────────────────────────
 
-PLANNER_AGENT = SubAgent(
+PLANNER_AGENT = _make_compiled_subagent(
     name="planner_agent",
     description=(
         "Understands raw client requirements and creates a high-level project strategy. "
@@ -127,7 +164,7 @@ Return a structured Markdown report with these sections:
 # 2. Requirement Analyzer Agent
 # ──────────────────────────────────────────────────────────────────────────────
 
-REQUIREMENT_ANALYZER_AGENT = SubAgent(
+REQUIREMENT_ANALYZER_AGENT = _make_compiled_subagent(
     name="requirement_analyzer_agent",
     description=(
         "Performs deep analysis of requirements. Extracts functional requirements as user stories, "
@@ -177,7 +214,7 @@ Always use the provided tools to extract requirements.
 # 3. Task Decomposer Agent
 # ──────────────────────────────────────────────────────────────────────────────
 
-TASK_DECOMPOSER_AGENT = SubAgent(
+TASK_DECOMPOSER_AGENT = _make_compiled_subagent(
     name="task_decomposer_agent",
     description=(
         "Breaks down analyzed requirements into granular, actionable tasks. "
@@ -228,7 +265,7 @@ TASK_DECOMPOSER_AGENT = SubAgent(
 # 4. Documentation Agent
 # ──────────────────────────────────────────────────────────────────────────────
 
-DOCUMENTATION_AGENT = SubAgent(
+DOCUMENTATION_AGENT = _make_compiled_subagent(
     name="documentation_agent",
     description=(
         "Creates professional project documents: "
@@ -277,7 +314,7 @@ System Constraints, Interface Requirements, Security Requirements, Appendix.
 # 5. Architecture Agent
 # ──────────────────────────────────────────────────────────────────────────────
 
-ARCHITECTURE_AGENT = SubAgent(
+ARCHITECTURE_AGENT = _make_compiled_subagent(
     name="architecture_agent",
     description=(
         "Proposes technical architecture and recommends technology stack. "
@@ -325,7 +362,7 @@ ARCHITECTURE_AGENT = SubAgent(
 # 6. Research Agent
 # ──────────────────────────────────────────────────────────────────────────────
 
-RESEARCH_AGENT = SubAgent(
+RESEARCH_AGENT = _make_compiled_subagent(
     name="research_agent",
     description=(
         "Conducts technical feasibility research using real-time web search (Tavily or DuckDuckGo). "
@@ -388,7 +425,7 @@ You have access to real-time web search via the Tavily AI search engine (or Duck
 # 7. Estimation Agent
 # ──────────────────────────────────────────────────────────────────────────────
 
-ESTIMATION_AGENT = SubAgent(
+ESTIMATION_AGENT = _make_compiled_subagent(
     name="estimation_agent",
     description=(
         "Provides project effort estimation, story points, sprint planning, "
@@ -443,7 +480,7 @@ ESTIMATION_AGENT = SubAgent(
 # 8. Risk Agent
 # ──────────────────────────────────────────────────────────────────────────────
 
-RISK_AGENT = SubAgent(
+RISK_AGENT = _make_compiled_subagent(
     name="risk_agent",
     description=(
         "Identifies, assesses, and creates a risk register for the project. "
@@ -488,7 +525,7 @@ RISK_AGENT = SubAgent(
 # 9. Compliance Agent (NEW)
 # ──────────────────────────────────────────────────────────────────────────────
 
-COMPLIANCE_AGENT = SubAgent(
+COMPLIANCE_AGENT = _make_compiled_subagent(
     name="compliance_agent",
     description=(
         "Analyzes regulatory and compliance requirements for the project. "
@@ -544,7 +581,7 @@ COMPLIANCE_AGENT = SubAgent(
 # 10. User Journey Agent (NEW)
 # ──────────────────────────────────────────────────────────────────────────────
 
-USER_JOURNEY_AGENT = SubAgent(
+USER_JOURNEY_AGENT = _make_compiled_subagent(
     name="user_journey_agent",
     description=(
         "Creates user personas, journey maps, and UX flow documentation. "
@@ -601,7 +638,7 @@ Structured Markdown with:
 # 11. Database Schema Agent (NEW)
 # ──────────────────────────────────────────────────────────────────────────────
 
-DATABASE_SCHEMA_AGENT = SubAgent(
+DATABASE_SCHEMA_AGENT = _make_compiled_subagent(
     name="database_schema_agent",
     description=(
         "Designs the initial database schema: entities, fields, data types, relationships, indexes. "
@@ -659,7 +696,7 @@ DATABASE_SCHEMA_AGENT = SubAgent(
 # 12. Stakeholder Agent
 # ──────────────────────────────────────────────────────────────────────────────
 
-STAKEHOLDER_AGENT = SubAgent(
+STAKEHOLDER_AGENT = _make_compiled_subagent(
     name="stakeholder_agent",
     description=(
         "Creates the RACI matrix and communication plan for the project. "
@@ -705,7 +742,7 @@ STAKEHOLDER_AGENT = SubAgent(
 # 13. Test Plan Agent (NEW)
 # ──────────────────────────────────────────────────────────────────────────────
 
-TEST_PLAN_AGENT = SubAgent(
+TEST_PLAN_AGENT = _make_compiled_subagent(
     name="test_plan_agent",
     description=(
         "Creates a comprehensive Test Plan including test strategy, test types, test cases, "
@@ -776,7 +813,7 @@ TEST_PLAN_AGENT = SubAgent(
 # 14. QA Review Agent
 # ──────────────────────────────────────────────────────────────────────────────
 
-QA_REVIEW_AGENT = SubAgent(
+QA_REVIEW_AGENT = _make_compiled_subagent(
     name="qa_review_agent",
     description=(
         "Final quality gate for all MABA outputs. "
@@ -844,7 +881,7 @@ QA_REVIEW_AGENT = SubAgent(
 # 15. Validator Agent
 # ──────────────────────────────────────────────────────────────────────────────
 
-VALIDATOR_AGENT = SubAgent(
+VALIDATOR_AGENT = _make_compiled_subagent(
     name="validator_agent",
     description=(
         "Validates ALL previous agent outputs for SOP compliance, hours estimation accuracy "
@@ -1028,7 +1065,7 @@ Once the complete report is written, call:
 # Export: All SubAgents in execution order
 # ──────────────────────────────────────────────────────────────────────────────
 
-ALL_SUBAGENTS: list[SubAgent] = [
+ALL_SUBAGENTS: list[CompiledSubAgent] = [
     PLANNER_AGENT,
     REQUIREMENT_ANALYZER_AGENT,
     TASK_DECOMPOSER_AGENT,
